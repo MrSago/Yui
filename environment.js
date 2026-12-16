@@ -23,6 +23,7 @@ require("dotenv").config();
  * @property {Object} app - Application configuration
  * @property {string} app.nodeEnv - Node environment (development, production)
  * @property {string} app.logLevel - Log level (error, warn, info, discord, debug)
+ * @property {string} app.developerId - Developer ID
  */
 module.exports = {
   discord: {
@@ -42,5 +43,6 @@ module.exports = {
   app: {
     nodeEnv: process.env.NODE_ENV || "development",
     logLevel: process.env.LOG_LEVEL || null,
+    developerId: process.env.DEVELOPER_ID || null,
   },
 };

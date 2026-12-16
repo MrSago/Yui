@@ -9,8 +9,13 @@ const logger = require("../../logger.js").child({
 const { MessageFlags } = require("discord.js");
 const { lootFilterInteractionHandler } = require("./lootFilter.js");
 const { configPanelInteractionHandler } = require("./configPanel.js");
+const { announceModalInteractionHandler } = require("./announceModel.js");
 
-const handlers = [configPanelInteractionHandler, lootFilterInteractionHandler];
+const handlers = [
+  configPanelInteractionHandler,
+  lootFilterInteractionHandler,
+  announceModalInteractionHandler,
+];
 
 function isComponentOrModalInteraction(interaction) {
   return (
