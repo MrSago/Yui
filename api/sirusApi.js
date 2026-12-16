@@ -1,5 +1,9 @@
+const fs = require("node:fs/promises");
+const path = require("node:path");
+
 const axios = require("axios");
 const bottleneck = require("bottleneck");
+const { CookieJar } = require("tough-cookie");
 
 const { sirus: config } = require("../config/index.js");
 const logger = require("../logger.js").child({ module: "api/sirusApi" });
@@ -41,6 +45,75 @@ const DEFAULT_HEADERS = {
 const CACHE_TTL_MS = 1000 * 60;
 const responseCache = new Map();
 
+const apiLimiter = new bottleneck({
+  minTime: config.apiLimiter.minTime,
+  maxConcurrent: config.apiLimiter.maxConcurrent,
+});
+
+const COOKIE_FILE = path.resolve("/app/data/sirus_cookie.txt");
+
+let cookieJar = new CookieJar();
+
+let cookieInitPromise;
+let saveQueue = Promise.resolve();
+
+async function initCookies() {
+  try {
+    const raw = await fs.readFile(COOKIE_FILE, "utf8");
+
+    try {
+      cookieJar = CookieJar.deserializeSync(JSON.parse(raw));
+    } catch {
+      for (const part of raw.trim().split(";")) {
+        const separator = part.indexOf("=");
+
+        if (separator === -1) continue;
+
+        const name = part.slice(0, separator).trim();
+        const value = part.slice(separator + 1).trim();
+
+        if (!name) continue;
+
+        await cookieJar.setCookie(
+          `${name}=${value}; Path=/`,
+          "https://sirus.su",
+        );
+      }
+
+      await saveCookies();
+    }
+
+    logger.info("Sirus cookies loaded");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+
+    logger.warn("Sirus cookie file not found");
+  }
+}
+
+function ensureCookiesInitialized() {
+  if (!cookieInitPromise) {
+    cookieInitPromise = initCookies();
+  }
+
+  return cookieInitPromise;
+}
+
+async function saveCookies() {
+  saveQueue = saveQueue
+    .catch(() => {})
+    .then(async () => {
+      const serialized = JSON.stringify(cookieJar.serializeSync(), null, 2);
+
+      const tempFile = `${COOKIE_FILE}.tmp`;
+
+      await fs.writeFile(tempFile, serialized, { mode: 0o600 });
+      await fs.rename(tempFile, COOKIE_FILE);
+    });
+
+  return saveQueue;
+}
+
 function getCachedResponse(cacheKey) {
   const cached = responseCache.get(cacheKey);
   if (!cached) {
@@ -61,12 +134,6 @@ function setCachedResponse(cacheKey, value) {
     expiresAt: Date.now() + CACHE_TTL_MS,
   });
 }
-
-// Initialize Bottleneck rate limiter
-const apiLimiter = new bottleneck({
-  minTime: config.apiLimiter.minTime,
-  maxConcurrent: config.apiLimiter.maxConcurrent,
-});
 
 /**
  * Get changelog from Sirus.su
@@ -184,7 +251,27 @@ function getRealmNameById(realmId) {
  * @param {string} url - Full URL to request
  */
 async function limitedGet(url, options = {}) {
-  return apiLimiter.schedule(() => axios.get(url, options));
+  await ensureCookiesInitialized();
+
+  return apiLimiter.schedule(async () => {
+    const cookie = await cookieJar.getCookieString(url);
+
+    const response = await axios.get(url, {
+      ...options,
+      headers: {
+        ...options.headers,
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+    });
+
+    const setCookies = response.headers["set-cookie"] || [];
+
+    for (const setCookie of setCookies) {
+      await cookieJar.setCookie(setCookie, url);
+    }
+
+    return response;
+  });
 }
 
 /** Sleep for specified milliseconds
@@ -221,14 +308,20 @@ async function makeGetRequest(url, options = {}) {
     try {
       logger.debug({ url, attempt: attempt + 1 }, "Making API request");
       const response = await limitedGet(url, axiosOptions);
+      await saveCookies();
       logger.debug({ url: url }, "API request successful:");
       setCachedResponse(cacheKey, response.data);
       return response.data;
     } catch (error) {
+      await saveCookies();
       attempt += 1;
 
-      // Determine if error is retryable: network error, timeout, 5xx or 429
       const status = error && error.response && error.response.status;
+      if (status === 401 || status === 403) {
+        logger.error({ status, url }, "Sirus authentication failed");
+        return null;
+      }
+
       const isNetworkError = !error.response;
       const isTimeout = error && error.code === "ECONNABORTED";
       const isRetryableStatus = status >= 500 || status === 429;

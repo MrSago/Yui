@@ -13,6 +13,7 @@ services:
       - PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
     volumes:
       - ./logs:/app/logs
+      - ./data:/app/data
     depends_on:
       - mongodb
     networks:

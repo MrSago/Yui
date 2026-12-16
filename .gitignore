@@ -17,3 +17,5 @@ npm-debug.log*
 
 # Docker volumes (optional)
 # volumes/
+
+data
