@@ -347,12 +347,14 @@ async function makeGetRequest(url, options = {}) {
         return null;
       }
 
+      const retryAfter = error.response?.headers?.["retry-after"];
+      const retryAfterMs = retryAfter ? Number(retryAfter) * 1000 : 0;
       const backoff = Math.min(
         config.backoff.maxMs,
         config.backoff.baseMs * Math.pow(2, attempt - 1),
       );
       const jitter = Math.floor(Math.random() * backoff);
-      const waitMs = backoff + jitter;
+      const waitMs = Math.max(retryAfterMs, backoff + jitter);
 
       logger.warn({ url, status }, "Transient error on request");
       logger.warn(

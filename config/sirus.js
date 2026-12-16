@@ -5,8 +5,8 @@
 
 module.exports = {
   apiLimiter: {
-    minTime: 333,
-    maxConcurrent: 2,
+    minTime: 1000,
+    maxConcurrent: 1,
   },
 
   axios: {
@@ -15,7 +15,7 @@ module.exports = {
   },
 
   backoff: {
-    baseMs: 300,
-    maxMs: 2000,
+    baseMs: 2000,
+    maxMs: 15000,
   },
 };
