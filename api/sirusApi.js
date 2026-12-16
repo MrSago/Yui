@@ -43,7 +43,7 @@ const DEFAULT_HEADERS = {
   "Sec-Fetch-Site": "none",
   "Sec-Fetch-User": "?1",
   Priority: "u=0, i",
-  TE: trailers,
+  TE: "trailers",
 };
 
 const CACHE_TTL_MS = 1000 * 60;
