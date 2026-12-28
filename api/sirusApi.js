@@ -18,6 +18,7 @@ const REALM_NAMES = {
 
 // API URLs
 const CHANGELOG_API_URL = "https://sirus.su/api/statistic/changelog";
+const COOKIE_REFRESH_API_URL = "https://sirus.su/api/v2/data";
 const API_BASE_URL = "https://sirus.su/api/base";
 const LATEST_FIGHTS_API = "progression/pve/latest-boss-kills";
 const BOSS_KILL_API = "details/bossfight";
@@ -59,6 +60,7 @@ const COOKIE_FILE = path.resolve("/app/data/sirus_cookie.txt");
 let cookieJar = new CookieJar();
 
 let cookieInitPromise;
+let cookieRefreshPromise;
 let saveQueue = Promise.resolve();
 
 async function initCookies() {
@@ -251,6 +253,48 @@ function getRealmNameById(realmId) {
 }
 
 /**
+ * Refresh Sirus cookies by requesting the data endpoint,
+ * which returns new cookies via Set-Cookie headers
+ * @returns {Promise<boolean>} Whether cookies were refreshed
+ */
+async function refreshCookies() {
+  if (cookieRefreshPromise) {
+    return cookieRefreshPromise;
+  }
+
+  cookieRefreshPromise = (async () => {
+    try {
+      logger.info(
+        { url: COOKIE_REFRESH_API_URL },
+        "Refreshing Sirus cookies",
+      );
+
+      const response = await limitedGet(COOKIE_REFRESH_API_URL, {
+        headers: DEFAULT_HEADERS,
+        timeout: config.axios.timeoutMs,
+      });
+
+      const setCookies = response.headers["set-cookie"] || [];
+      if (!setCookies.length) {
+        logger.warn("Sirus cookie refresh returned no Set-Cookie headers");
+        return false;
+      }
+
+      await saveCookies();
+      logger.info("Sirus cookies refreshed");
+      return true;
+    } catch (error) {
+      logger.error({ err: error }, "Failed to refresh Sirus cookies");
+      return false;
+    } finally {
+      cookieRefreshPromise = null;
+    }
+  })();
+
+  return cookieRefreshPromise;
+}
+
+/**
  * Wrapper for axios GET requests with rate limiting
  * @param {string} url - Full URL to request
  */
@@ -308,6 +352,7 @@ async function makeGetRequest(url, options = {}) {
   }
 
   let attempt = 0;
+  let authRefreshAttempted = false;
   while (attempt <= config.axios.maxRetries) {
     try {
       logger.debug({ url, attempt: attempt + 1 }, "Making API request");
@@ -322,6 +367,20 @@ async function makeGetRequest(url, options = {}) {
 
       const status = error && error.response && error.response.status;
       if (status === 401 || status === 403) {
+        if (!authRefreshAttempted) {
+          authRefreshAttempted = true;
+          logger.warn(
+            { status, url },
+            "Sirus authentication failed, refreshing cookies",
+          );
+
+          const refreshed = await refreshCookies();
+          if (refreshed) {
+            attempt -= 1;
+            continue;
+          }
+        }
+
         logger.error({ status, url }, "Sirus authentication failed");
         return null;
       }
