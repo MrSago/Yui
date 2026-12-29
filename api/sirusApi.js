@@ -48,6 +48,7 @@ const DEFAULT_HEADERS = {
 };
 
 const CACHE_TTL_MS = 1000 * 60;
+const COOKIE_REFRESH_INTERVAL_MS = 1000 * 60 * 60 * 12;
 const responseCache = new Map();
 
 const apiLimiter = new bottleneck({
@@ -61,6 +62,7 @@ let cookieJar = new CookieJar();
 
 let cookieInitPromise;
 let cookieRefreshPromise;
+let cookieRefreshTimer;
 let saveQueue = Promise.resolve();
 
 async function initCookies() {
@@ -99,10 +101,63 @@ async function initCookies() {
 
 function ensureCookiesInitialized() {
   if (!cookieInitPromise) {
-    cookieInitPromise = initCookies();
+    cookieInitPromise = initCookies().then(() => {
+      scheduleNextCookieRefresh(0);
+    });
   }
 
   return cookieInitPromise;
+}
+
+/**
+ * Schedules the next proactive cookie refresh
+ * @param {number} delayMs - Delay before refreshing
+ */
+function scheduleNextCookieRefresh(delayMs) {
+  if (cookieRefreshTimer) return;
+
+  cookieRefreshTimer = setTimeout(async () => {
+    cookieRefreshTimer = null;
+
+    try {
+      await refreshCookies();
+    } finally {
+      scheduleNextCookieRefresh(COOKIE_REFRESH_INTERVAL_MS);
+    }
+  }, delayMs);
+
+  if (typeof cookieRefreshTimer.unref === "function") {
+    cookieRefreshTimer.unref();
+  }
+}
+
+/**
+ * Applies Set-Cookie headers to the cookie jar
+ * @param {string} url - Request URL
+ * @param {string|string[]|undefined} setCookieHeaders - Set-Cookie header(s)
+ * @returns {Promise<number>} Number of applied cookies
+ */
+async function applySetCookieHeaders(url, setCookieHeaders) {
+  if (!setCookieHeaders) return 0;
+
+  const headers = Array.isArray(setCookieHeaders)
+    ? setCookieHeaders
+    : [setCookieHeaders];
+  let applied = 0;
+
+  for (const setCookie of headers) {
+    try {
+      await cookieJar.setCookie(setCookie, url);
+      applied += 1;
+    } catch (error) {
+      logger.warn(
+        { err: error, url },
+        "Failed to apply Sirus Set-Cookie header",
+      );
+    }
+  }
+
+  return applied;
 }
 
 async function saveCookies() {
@@ -272,6 +327,7 @@ async function refreshCookies() {
       const response = await limitedGet(COOKIE_REFRESH_API_URL, {
         headers: DEFAULT_HEADERS,
         timeout: config.axios.timeoutMs,
+        validateStatus: () => true,
       });
 
       const setCookies = response.headers["set-cookie"] || [];
@@ -281,7 +337,7 @@ async function refreshCookies() {
       }
 
       await saveCookies();
-      logger.info("Sirus cookies refreshed");
+      logger.info({ status: response.status }, "Sirus cookies refreshed");
       return true;
     } catch (error) {
       logger.error({ err: error }, "Failed to refresh Sirus cookies");
@@ -304,19 +360,24 @@ async function limitedGet(url, options = {}) {
   return apiLimiter.schedule(async () => {
     const cookie = await cookieJar.getCookieString(url);
 
-    const response = await axios.get(url, {
-      ...options,
-      headers: {
-        ...options.headers,
-        ...(cookie ? { Cookie: cookie } : {}),
-      },
-    });
-
-    const setCookies = response.headers["set-cookie"] || [];
-
-    for (const setCookie of setCookies) {
-      await cookieJar.setCookie(setCookie, url);
+    let response;
+    try {
+      response = await axios.get(url, {
+        ...options,
+        headers: {
+          ...options.headers,
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+      });
+    } catch (error) {
+      await applySetCookieHeaders(
+        url,
+        error.response?.headers?.["set-cookie"],
+      );
+      throw error;
     }
+
+    await applySetCookieHeaders(url, response.headers["set-cookie"]);
 
     return response;
   });
