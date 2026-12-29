@@ -16,6 +16,14 @@ const REALM_NAMES = {
   57: "Sirus x5",
 };
 
+// Realm rates mapping
+const REALM_RATE = {
+  9: "x2",
+  22: "x3",
+  42: "x1",
+  57: "x5",
+};
+
 // API URLs
 const CHANGELOG_API_URL = "https://sirus.su/api/statistic/changelog";
 const COOKIE_REFRESH_API_URL = "https://sirus.su/api/v2/data";
@@ -277,7 +285,8 @@ function getItemUrl(itemEntry, realmId) {
  * @returns {string} Guild URL
  */
 function getGuildUrl(realmId, guildId) {
-  return `${GUILDS_URL}/${realmId}/${guildId}`;
+  const realm = getRealmRateById(realmId) || realmId;
+  return `${GUILDS_URL}/${realm}/${guildId}`;
 }
 
 /**
@@ -287,7 +296,8 @@ function getGuildUrl(realmId, guildId) {
  * @returns {string} PVE progress URL
  */
 function getPveProgressUrl(realmId, recordId) {
-  return `${PVE_PROGRESS_URL}/${realmId}/${recordId}`;
+  const realm = getRealmRateById(realmId) || realmId;
+  return `${PVE_PROGRESS_URL}/${realm}/${recordId}`;
 }
 
 /**
@@ -308,6 +318,15 @@ function getRealmNameById(realmId) {
 }
 
 /**
+ * Get realm rate by ID
+ * @param {number} realmId - Realm ID
+ * @returns {string|null} Realm name or null if not found
+ */
+function getRealmRateById(realmId) {
+  return REALM_RATE[realmId] || null;
+}
+
+/**
  * Refresh Sirus cookies by requesting the data endpoint,
  * which returns new cookies via Set-Cookie headers
  * @returns {Promise<boolean>} Whether cookies were refreshed
@@ -319,10 +338,7 @@ async function refreshCookies() {
 
   cookieRefreshPromise = (async () => {
     try {
-      logger.info(
-        { url: COOKIE_REFRESH_API_URL },
-        "Refreshing Sirus cookies",
-      );
+      logger.info({ url: COOKIE_REFRESH_API_URL }, "Refreshing Sirus cookies");
 
       const response = await limitedGet(COOKIE_REFRESH_API_URL, {
         headers: DEFAULT_HEADERS,
@@ -370,10 +386,7 @@ async function limitedGet(url, options = {}) {
         },
       });
     } catch (error) {
-      await applySetCookieHeaders(
-        url,
-        error.response?.headers?.["set-cookie"],
-      );
+      await applySetCookieHeaders(url, error.response?.headers?.["set-cookie"]);
       throw error;
     }
 
